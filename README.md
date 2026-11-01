@@ -547,6 +547,8 @@ A Claude transcript can contain branches, copied history, and separate delegated
 
 In `ch` output, messages on an abandoned **rewind** branch are hidden by default and included only with `-b, --branches`, each tagged `branch="N"` (and a `⑂N` chip in colored output). Resolution runs per era, so compaction seams and prior eras are never mistaken for abandoned branches; within each era the main thread is the path to the latest `last-prompt` `leafUuid`.
 
+**Non-linear structure (Pi):** a `/tree` rewind appends new entries that point to an earlier entry, so the file keeps every branch. Pi's leaf is the last entry in the file, and the active path is its `parentId` chain. `-b, --branches` works the same way as for Claude. When the chain reaches an explicit `"parentId": null`, every entry off it is abandoned. Some real sessions point to a parent that Pi never wrote. Then only entries that branch off the walked part of the path are abandoned, and everything before the gap stays visible.
+
 **Agent/Subagent Conversations:**
 - Hidden by default (use `-a` or `--agents` to show)
 - Parse and search recursively merge proved delegated descendants. Each child appears once per parent view, with its own identity. Incoming peer messages retain their sender. Copied history is omitted only inside merged child blocks. Opening a child directly still shows its whole file

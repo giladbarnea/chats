@@ -1067,8 +1067,24 @@ def _resolve_branch_map(entries: list[dict]) -> dict[str, str]:
             main.add(cursor)
             cursor = parent.get(cursor)
 
-    def branch_head(node_uuid: str) -> str:
-        cursor = node_uuid
+    return _number_branches(
+        [entry["uuid"] for entry in entries if entry.get("uuid") in nodes], parent, main
+    )
+
+
+def _number_branches(
+    ordered_ids: list[str], parent: dict[str, str | None], main: set[str]
+) -> dict[str, str]:
+    """Map each off-main node to its detour's id, numbered by first appearance in `ordered_ids`.
+
+    A detour is identified by its head, the first node that left the main thread.
+
+    >>> _number_branches(["a", "b", "c", "d"], {"a": None, "b": "a", "c": "b", "d": "a"}, {"a", "d"})
+    {'b': '1', 'c': '1'}
+    """
+
+    def branch_head(node_id: str) -> str:
+        cursor = node_id
         while True:
             ancestor = parent.get(cursor)
             if ancestor is None or ancestor in main:
@@ -1077,14 +1093,54 @@ def _resolve_branch_map(entries: list[dict]) -> dict[str, str]:
 
     head_ids: dict[str, str] = {}
     branch_of: dict[str, str] = {}
-    for entry in entries:  # file order → stable, human-friendly numbering
-        node_uuid = entry.get("uuid")
-        if node_uuid is None or node_uuid not in nodes or node_uuid in main:
+    for node_id in ordered_ids:
+        if node_id in main:
             continue
-        branch_of[node_uuid] = head_ids.setdefault(
-            branch_head(node_uuid), str(len(head_ids) + 1)
-        )
+        branch_of[node_id] = head_ids.setdefault(branch_head(node_id), str(len(head_ids) + 1))
     return branch_of
+
+
+def _resolve_pi_branch_map(entries: list[dict]) -> dict[str, str]:
+    """Map each Pi entry off the active path to a stable branch id.
+
+    Pi's leaf is the last entry in the file, and the active path is its `parentId`
+    chain. When the chain reaches an explicit `"parentId": null`, the file proves the
+    whole path, and every other entry is abandoned. When it breaks first, on a parent
+    the file lacks or an entry with no `parentId`, only entries that branch off the
+    walked part of the path are provably abandoned.
+    """
+    nodes = [
+        entry
+        for entry in entries
+        if entry.get("type") != "session" and isinstance(entry.get("id"), str)
+    ]
+    ordered_ids = [node["id"] for node in nodes]
+    by_id = {node["id"]: node for node in nodes}
+    parent = {node_id: node.get("parentId") for node_id, node in by_id.items()}
+    main: set[str] = set()
+    cursor = ordered_ids[-1] if ordered_ids else None
+    while cursor in by_id and cursor not in main and "parentId" in by_id[cursor]:
+        main.add(cursor)
+        cursor = parent[cursor]
+    if cursor is not None:
+        ordered_ids = [node_id for node_id in ordered_ids if _joins_path(node_id, parent, main)]
+    return _number_branches(ordered_ids, parent, main)
+
+
+def _joins_path(node_id: str, parent: dict[str, str | None], path: set[str]) -> bool:
+    """Whether a node's ancestry reaches `path`.
+
+    >>> _joins_path("c", {"a": None, "b": "a", "c": "b"}, {"a"})
+    True
+    >>> _joins_path("c", {"b": "missing", "c": "b"}, {"a"})
+    False
+    """
+    seen: set[str] = set()
+    cursor = parent.get(node_id)
+    while cursor is not None and cursor not in path and cursor not in seen:
+        seen.add(cursor)
+        cursor = parent.get(cursor)
+    return cursor in path
 
 
 def _parse_default_jsonl(content: str, flags: ConversationFlags) -> list[Message]:
@@ -1412,10 +1468,15 @@ def _parse_pi_jsonl_entries(
     entries: list[dict], flags: ConversationFlags
 ) -> list[Message]:
     """Parse PI JSONL entries into the shared Message model."""
+    branch_of = _resolve_pi_branch_map(entries)
     messages = []
     index = 1
 
     for entry in entries:
+        branch_id = branch_of.get(entry.get("id"))
+        if branch_id is not None and not flags.show_branches:
+            continue  # abandoned /tree branch, hidden unless -b/--branches
+
         entry_type = entry.get("type")
         if entry_type in {"custom", "custom_message"} and _is_hidden_pi_custom_entry(
             entry
@@ -1436,6 +1497,7 @@ def _parse_pi_jsonl_entries(
         for msg in parsed_messages:
             if msg and msg.has_content():
                 msg.index = index
+                msg.branch_id = branch_id
                 messages.append(msg)
                 index += 1
 

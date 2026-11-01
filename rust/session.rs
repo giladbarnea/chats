@@ -975,15 +975,25 @@ pub fn branch_map(entries: &[Map<String, Value>]) -> HashMap<String, String> {
         }
     }
 
+    let ordered_ids = entries.iter().filter_map(uuid_of).filter(|uuid| nodes.contains_key(uuid));
+    number_branches(ordered_ids, &parent, &main)
+}
+
+/// Map each off-main node to its detour's id, numbered by first appearance in
+/// `ordered_ids`. A detour is identified by its head, the first node that left the
+/// main thread. Mirrors Python's `_number_branches`.
+fn number_branches<'a>(
+    ordered_ids: impl Iterator<Item = &'a str>,
+    parent: &HashMap<&'a str, Option<&'a str>>,
+    main: &HashSet<&'a str>,
+) -> HashMap<String, String> {
     let mut head_ids: HashMap<&str, String> = HashMap::new();
     let mut branch_of: HashMap<String, String> = HashMap::new();
-    for entry in entries {
-        let Some(uuid) = uuid_of(entry) else { continue };
-        if !nodes.contains_key(uuid) || main.contains(uuid) {
+    for node in ordered_ids {
+        if main.contains(node) {
             continue;
         }
-        // Walk up to the first node that left the main thread.
-        let mut head = uuid;
+        let mut head = node;
         loop {
             match parent.get(head).copied().flatten() {
                 Some(ancestor) if !main.contains(ancestor) => head = ancestor,
@@ -992,9 +1002,59 @@ pub fn branch_map(entries: &[Map<String, Value>]) -> HashMap<String, String> {
         }
         let next_id = (head_ids.len() + 1).to_string();
         let id = head_ids.entry(head).or_insert(next_id).clone();
-        branch_of.insert(uuid.to_string(), id);
+        branch_of.insert(node.to_string(), id);
     }
     branch_of
+}
+
+/// Map each Pi entry off the active path to a stable branch id.
+///
+/// Pi's leaf is the last entry in the file, and the active path is its `parentId`
+/// chain. When the chain reaches an explicit `"parentId": null`, the file proves the
+/// whole path, and every other entry is abandoned. When it breaks first, on a parent
+/// the file lacks or an entry with no `parentId`, only entries that branch off the
+/// walked part of the path are provably abandoned. Mirrors Python's
+/// `_resolve_pi_branch_map`.
+pub fn pi_branch_map(entries: &[Map<String, Value>]) -> HashMap<String, String> {
+    let nodes: Vec<(&str, &Map<String, Value>)> = entries
+        .iter()
+        .filter(|entry| entry_type(entry) != Some("session"))
+        .filter_map(|entry| Some((entry.get("id")?.as_str()?, entry)))
+        .collect();
+    let by_id: HashMap<&str, &Map<String, Value>> = nodes.iter().copied().collect();
+    let parent: HashMap<&str, Option<&str>> = by_id
+        .iter()
+        .map(|(id, entry)| (*id, entry.get("parentId").and_then(Value::as_str)))
+        .collect();
+    let mut main: HashSet<&str> = HashSet::new();
+    let mut cursor = nodes.last().map(|(id, _)| *id);
+    while let Some(node) = cursor.filter(|node| {
+        by_id.get(node).is_some_and(|entry| entry.contains_key("parentId")) && !main.contains(node)
+    }) {
+        main.insert(node);
+        cursor = parent[node];
+    }
+    let ordered_ids = nodes.iter().map(|(id, _)| *id);
+    if cursor.is_none() {
+        return number_branches(ordered_ids, &parent, &main);
+    }
+    number_branches(ordered_ids.filter(|id| joins_path(id, &parent, &main)), &parent, &main)
+}
+
+/// Whether a node's ancestry reaches `path`. Mirrors Python's `_joins_path`.
+fn joins_path(node: &str, parent: &HashMap<&str, Option<&str>>, path: &HashSet<&str>) -> bool {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut cursor = parent.get(node).copied().flatten();
+    while let Some(current) = cursor {
+        if path.contains(current) {
+            return true;
+        }
+        if !seen.insert(current) {
+            return false;
+        }
+        cursor = parent.get(current).copied().flatten();
+    }
+    false
 }
 
 // ------------------------------------------------------------- Claude decoding
@@ -2508,10 +2568,15 @@ pub fn pi_child_identity(entries: &[Map<String, Value>]) -> PiChildIdentity {
 /// `custom_message` (squashed user-agent results and team messages). Anything else
 /// is ignored, exactly as Python ignores it.
 pub fn parse_pi(entries: &[Map<String, Value>], flags: &ConversationFlags) -> Vec<Message> {
+    let branch_of = pi_branch_map(entries);
     let mut messages: Vec<Message> = Vec::new();
     let mut index = 1usize;
 
     for entry in entries {
+        let branch_id = entry.get("id").and_then(Value::as_str).and_then(|id| branch_of.get(id));
+        if branch_id.is_some() && !flags.show_branches {
+            continue; // abandoned /tree branch, hidden unless --branches
+        }
         let kind = entry_type(entry);
         if matches!(kind, Some("custom" | "custom_message")) && is_hidden_pi_custom_entry(entry) {
             continue;
@@ -2540,6 +2605,7 @@ pub fn parse_pi(entries: &[Map<String, Value>], flags: &ConversationFlags) -> Ve
         for mut message in parsed {
             if has_content(&message) {
                 message.original_index = index.into();
+                message.branch = branch_id.cloned();
                 messages.push(message);
                 index += 1;
             }

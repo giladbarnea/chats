@@ -7,6 +7,13 @@ last_updated: 2026-11-01T13-55
 All notable changes to the `conversations` skill.
 
 ---
+## [2026-11-01] Follow the active Pi path
+
+### Changed
+
+- Pi parse and search follow the active path, like Claude. Messages on an abandoned `/tree` branch are hidden by default and shown with `-b, --branches`, tagged `branch="N"`. The active path is the `parentId` chain of the last entry in the file. When that chain breaks on a parent the file lacks, only branches off the walked part are hidden.
+
+---
 ## [2026-11-01] Mark Codex compactions
 
 ### Added
