@@ -549,6 +549,8 @@ In `ch` output, messages on an abandoned **rewind** branch are hidden by default
 
 **Non-linear structure (Pi):** a `/tree` rewind appends new entries that point to an earlier entry, so the file keeps every branch. Pi's leaf is the last entry in the file, and the active path is its `parentId` chain. `-b, --branches` works the same way as for Claude. When the chain reaches an explicit `"parentId": null`, every entry off it is abandoned. Some real sessions point to a parent that Pi never wrote. Then only entries that branch off the walked part of the path are abandoned, and everything before the gap stays visible.
 
+**Pi context edits:** a `context_edit` entry rewrites an earlier message for the model. `ch` shows each message as its branch's model saw it. A `null` replacement hides the message. Any other replacement shows its content in place, with the same role. The latest edit wins. An edit counts only on its own branch: active-path messages use active-path edits, and an abandoned message shown with `-b` uses the edits on its branch. `ch info` still counts the original messages.
+
 **Agent/Subagent Conversations:**
 - Hidden by default (use `-a` or `--agents` to show)
 - Parse and search recursively merge proved delegated descendants. Each child appears once per parent view, with its own identity. Incoming peer messages retain their sender. Copied history is omitted only inside merged child blocks. Opening a child directly still shows its whole file

@@ -1041,6 +1041,54 @@ pub fn pi_branch_map(entries: &[Map<String, Value>]) -> HashMap<String, String> 
     number_branches(ordered_ids.filter(|id| joins_path(id, &parent, &main)), &parent, &main)
 }
 
+/// A Pi entry's id.
+fn pi_entry_id(entry: &Map<String, Value>) -> Option<&str> {
+    entry.get("id").and_then(Value::as_str)
+}
+
+/// Pi entries as their branch's model saw them.
+///
+/// Each target takes the latest `context_edit` on its own branch. A null
+/// replacement omits the target; otherwise the replacement content swaps the
+/// target's content and keeps its role and metadata. Mirrors Python's
+/// `_project_pi_context_edits`.
+fn project_pi_context_edits<'a>(
+    entries: &'a [Map<String, Value>],
+    branch_of: &HashMap<String, String>,
+) -> Vec<std::borrow::Cow<'a, Map<String, Value>>> {
+    let branch = |id: Option<&str>| id.and_then(|id| branch_of.get(id));
+    let mut replacements: HashMap<&str, &Value> = HashMap::new();
+    for edit in entries.iter().filter(|entry| entry_type(entry) == Some("context_edit")) {
+        let Some(target) = edit.get("targetId").and_then(Value::as_str) else { continue };
+        if branch(pi_entry_id(edit)) == branch(Some(target)) {
+            replacements.insert(target, edit.get("replacement").unwrap_or(&Value::Null));
+        }
+    }
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let Some(replacement) = pi_entry_id(entry).and_then(|id| replacements.get(id)) else {
+                return Some(std::borrow::Cow::Borrowed(entry));
+            };
+            let content = replacement.get("content")?.clone();
+            Some(std::borrow::Cow::Owned(with_pi_content(entry, content)))
+        })
+        .collect()
+}
+
+/// A copy of a Pi message or custom message entry with new content.
+fn with_pi_content(entry: &Map<String, Value>, content: Value) -> Map<String, Value> {
+    let mut edited = entry.clone();
+    if entry_type(entry) != Some("message") {
+        edited.insert("content".to_string(), content);
+        return edited;
+    }
+    let mut message = entry.get("message").and_then(Value::as_object).cloned().unwrap_or_default();
+    message.insert("content".to_string(), content);
+    edited.insert("message".to_string(), Value::Object(message));
+    edited
+}
+
 /// Whether a node's ancestry reaches `path`. Mirrors Python's `_joins_path`.
 fn joins_path(node: &str, parent: &HashMap<&str, Option<&str>>, path: &HashSet<&str>) -> bool {
     let mut seen: HashSet<&str> = HashSet::new();
@@ -2572,8 +2620,9 @@ pub fn parse_pi(entries: &[Map<String, Value>], flags: &ConversationFlags) -> Ve
     let mut messages: Vec<Message> = Vec::new();
     let mut index = 1usize;
 
-    for entry in entries {
-        let branch_id = entry.get("id").and_then(Value::as_str).and_then(|id| branch_of.get(id));
+    for projected in project_pi_context_edits(entries, &branch_of) {
+        let entry: &Map<String, Value> = &projected;
+        let branch_id = pi_entry_id(entry).and_then(|id| branch_of.get(id));
         if branch_id.is_some() && !flags.show_branches {
             continue; // abandoned /tree branch, hidden unless --branches
         }

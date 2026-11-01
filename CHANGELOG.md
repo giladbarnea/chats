@@ -7,6 +7,13 @@ last_updated: 2026-11-01T13-55
 All notable changes to the `conversations` skill.
 
 ---
+## [2026-11-01] Apply Pi context edits
+
+### Changed
+
+- Pi parse and search apply `context_edit` entries by default. A `null` replacement hides its target, and any other replacement shows its content in place. The latest edit on the target's own branch wins, so `-b` shows each abandoned branch as its model saw it.
+
+---
 ## [2026-11-01] Follow the active Pi path
 
 ### Changed

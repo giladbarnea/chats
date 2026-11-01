@@ -1127,6 +1127,42 @@ def _resolve_pi_branch_map(entries: list[dict]) -> dict[str, str]:
     return _number_branches(ordered_ids, parent, main)
 
 
+def _project_pi_context_edits(entries: list[dict], branch_of: dict[str, str]) -> list[dict]:
+    """Return Pi entries as their branch's model saw them.
+
+    Each target takes the latest `context_edit` on its own branch. A null
+    replacement omits the target; otherwise the replacement content swaps the
+    target's content and keeps its role and metadata.
+
+    >>> entries = [{"id": "m", "type": "message", "message": {"role": "user", "content": "old"}},
+    ...            {"id": "e", "type": "context_edit", "targetId": "m", "replacement": {"content": "new"}}]
+    >>> _project_pi_context_edits(entries, {})[0]["message"]
+    {'role': 'user', 'content': 'new'}
+    """
+    replacements = {
+        entry["targetId"]: entry["replacement"]
+        for entry in entries
+        if entry.get("type") == "context_edit"
+        and branch_of.get(entry.get("id")) == branch_of.get(entry["targetId"])
+    }
+    projected = []
+    for entry in entries:
+        if entry.get("id") not in replacements:
+            projected.append(entry)
+            continue
+        replacement = replacements[entry["id"]]
+        if replacement is not None:
+            projected.append(_with_pi_content(entry, replacement["content"]))
+    return projected
+
+
+def _with_pi_content(entry: dict, content: object) -> dict:
+    """Return a copy of a Pi message or custom message entry with new content."""
+    if entry.get("type") == "message":
+        return {**entry, "message": {**entry["message"], "content": content}}
+    return {**entry, "content": content}
+
+
 def _joins_path(node_id: str, parent: dict[str, str | None], path: set[str]) -> bool:
     """Whether a node's ancestry reaches `path`.
 
@@ -1472,7 +1508,7 @@ def _parse_pi_jsonl_entries(
     messages = []
     index = 1
 
-    for entry in entries:
+    for entry in _project_pi_context_edits(entries, branch_of):
         branch_id = branch_of.get(entry.get("id"))
         if branch_id is not None and not flags.show_branches:
             continue  # abandoned /tree branch, hidden unless -b/--branches
