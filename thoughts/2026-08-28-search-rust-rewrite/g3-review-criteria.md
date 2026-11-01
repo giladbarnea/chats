@@ -1,1 +1,0 @@
-teammates/context-curator/g3-review-criteria.md

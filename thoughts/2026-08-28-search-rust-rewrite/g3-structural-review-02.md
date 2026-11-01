@@ -1,1 +1,0 @@
-teammates/context-curator/g3-structural-review-02.md
