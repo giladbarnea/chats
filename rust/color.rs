@@ -319,13 +319,11 @@ mod downgrade_tests {
     use super::*;
     use std::path::PathBuf;
 
-    /// The oracle is read from `session-core`'s desk rather than copied into this
-    /// crate. A copy grades itself against a stale probe set and reports success
-    /// while blind — the table grew from 1,459 rows to 1,499 the day it was
-    /// written, and a copy taken before that would still be passing.
+    /// The oracle is `tests/data/rust-oracles/colour-downgrade-oracle.json`, 1,499
+    /// rows recorded from Rich during the August 2026 search rewrite.
     fn oracle() -> serde_json::Value {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("thoughts/2026-08-28-search-rust-rewrite/teammates/session-core")
+            .join("tests/data/rust-oracles")
             .join("colour-downgrade-oracle.json");
         let bytes = std::fs::read(&path)
             .unwrap_or_else(|error| panic!("colour oracle missing at {}: {error}", path.display()));

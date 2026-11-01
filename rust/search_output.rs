@@ -101,7 +101,7 @@ pub fn confirmed_from(
 /// A horizontal rule with a centred title, as Rich draws it.
 ///
 /// Derived from a recorded table rather than from Rich's source, because the
-/// arithmetic is easy to get subtly wrong: `probes/rule-oracle.tsv` holds 99 rows
+/// arithmetic is easy to get subtly wrong: `tests/data/rust-oracles/rule-oracle.tsv` holds 99 rows
 /// across eleven widths and nine titles, including wide and combining text.
 ///
 /// The title is truncated to `width - 4` cells with an ellipsis, padded with one
@@ -188,7 +188,7 @@ const RULE_TITLE: Style = Style {
 /// matches modes. **The route does not change. Only this line's paint does**, and
 /// nothing else in the output gains a single escape.
 ///
-/// Gated on `probes/rule-colour-oracle.json`, captured from `ch-legacy` before the
+/// Gated on `tests/data/rust-oracles/rule-colour-oracle.json`, captured from `ch-legacy` before the
 /// deletion slice removes it.
 pub fn rule_styled(
     title: &str,
@@ -452,7 +452,7 @@ mod tests {
     #[test]
     fn every_recorded_rule_reproduces() {
         let table = include_str!(
-            "../thoughts/2026-08-28-search-rust-rewrite/teammates/engine-and-codex/probes/rule-oracle.tsv"
+            "../tests/data/rust-oracles/rule-oracle.tsv"
         );
         let metrics = CellMetrics::for_version(None);
         let mut checked = 0usize;
@@ -488,7 +488,7 @@ mod tests {
     #[test]
     fn a_wide_title_truncates_the_way_rich_truncates() {
         let table = include_str!(
-            "../thoughts/2026-08-28-search-rust-rewrite/teammates/parity-finisher/probes/rule-oracle-wide.tsv"
+            "../tests/data/rust-oracles/rule-oracle-wide.tsv"
         );
         let metrics = CellMetrics::for_version(None);
         let mut checked = 0usize;
@@ -536,7 +536,7 @@ mod tests {
 
         let metrics = CellMetrics::for_version(None);
         let caught = include_str!(
-            "../thoughts/2026-08-28-search-rust-rewrite/teammates/parity-finisher/probes/rule-oracle-wide.tsv"
+            "../tests/data/rust-oracles/rule-oracle-wide.tsv"
         )
         .lines()
         .skip(1)
@@ -644,7 +644,7 @@ mod tests {
     /// Every recorded rule line reproduces, from the environment variables up.
     ///
     /// **The recording is from `ch-legacy` and cannot be re-taken** once the
-    /// deletion slice removes it: `probes/rule-colour-oracle.json`, ten
+    /// deletion slice removes it: `tests/data/rust-oracles/rule-colour-oracle.json`, ten
     /// environments × two output shapes, stdout bytes verbatim at `COLUMNS=100`.
     ///
     /// This drives the whole chain rather than the paint alone — the environment
@@ -744,7 +744,7 @@ mod tests {
 
     fn rule_colour_oracle() -> RuleColourOracle {
         let raw: serde_json::Value = serde_json::from_str(include_str!(
-            "../thoughts/2026-08-28-search-rust-rewrite/teammates/parity-finisher/probes/rule-colour-oracle.json"
+            "../tests/data/rust-oracles/rule-colour-oracle.json"
         ))
         .expect("the recorded table parses");
         let environments = raw["environments"]

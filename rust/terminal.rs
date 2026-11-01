@@ -586,7 +586,7 @@ mod argparse_width_tests {
 ///   length - width)` characters — rather than all trailing whitespace. A line
 ///   ending one space over keeps every space but one.
 ///
-/// Gated on `probes/wrap-oracle.tsv`, 235 rows over five widths. Hand-reasoning
+/// Gated on `tests/data/rust-oracles/wrap-oracle.tsv`, 235 rows over five widths. Hand-reasoning
 /// this cost three wrong fixes: the first dropped a space at a full line, the
 /// second added one everywhere, and only the recorded table settled it.
 pub fn wrap_preserving_spaces(message: &str, width: usize) -> String {
@@ -887,7 +887,7 @@ mod wrap_parity {
     #[test]
     fn every_recorded_rich_wrap_reproduces() {
         let table = include_str!(
-            "../thoughts/2026-08-28-search-rust-rewrite/teammates/engine-and-codex/probes/wrap-oracle.tsv"
+            "../tests/data/rust-oracles/wrap-oracle.tsv"
         );
         let mut checked = 0usize;
         for line in table.lines().skip(1) {

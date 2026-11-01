@@ -22,7 +22,7 @@
 //!
 //! # The table
 //!
-//! `wrap-oracle.tsv`, 235 rows over five widths, recorded from live Rich by
+//! `tests/data/rust-oracles/wrap-oracle.tsv`, 235 rows over five widths, recorded from live Rich by
 //! `engine-and-codex`. Its corpus is built so the wrap boundary lands in every
 //! position relative to a space, which is the case hand-reasoning gets wrong: three
 //! wrong fixes preceded it, and only the recorded table settled which was right.
@@ -37,10 +37,10 @@ use crate::session_render::{Justify, Overflow, RichText};
 use crate::terminal::wrap_preserving_spaces;
 
 const ASCII_TABLE: &str = include_str!(
-    "../thoughts/2026-08-28-search-rust-rewrite/teammates/engine-and-codex/probes/wrap-oracle.tsv"
+    "../tests/data/rust-oracles/wrap-oracle.tsv"
 );
 const CJK_TABLE: &str = include_str!(
-    "../thoughts/2026-08-28-search-rust-rewrite/teammates/parity-finisher/probes/wrap-oracle-cjk.tsv"
+    "../tests/data/rust-oracles/wrap-oracle-cjk.tsv"
 );
 
 /// One recorded row: a width, the message, and Rich's wrapped answer.
