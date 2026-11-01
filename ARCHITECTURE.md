@@ -1,20 +1,20 @@
 ---
 name: architecture
 description: Document the architecture of the `ch` CLI tool.
-last_updated: 2026-10-28T15-55
+last_updated: 2026-11-01T14-40
 ---
 
 # ARCHITECTURE.md
 
 ## Core Runtime Concepts
 
-- `SessionPool` (`session_pool.py`): the per-invocation inventory of all supported session files. Rust supplies ordered path, canonical provider, and mtime rows; Python keeps the public pool and exact-id lookup interfaces.
-- `SessionScan` (`session_scan.py`): the one-pass per-file scan object used by search. It decodes one session once into `cwd`, summaries, the current latest custom title, and already-visible messages.
-- `SearchHit` (`commands/search.py`): the unit of successful search work. It carries the matched conversation's lazily loaded metadata plus the already-scanned messages and match facets needed for display.
-- `SearchQuery` (`search_query.py`): the parsed search pattern — a single `SearchTerm` or a boolean `AndQuery`/`OrQuery`/`NotQuery` tree over terms. Owns tokenizing, uppercase `AND`/`OR`/`NOT` grammar, and per-term regex/literal compilation under the selected case-sensitivity mode.
-- Native launcher and conversion (`rust/main.rs`, `rust/model.rs`, `rust/codecs.rs`): the package-owned `ch` Mach-O executable routes exact `ch parse` conversion inside one Rust process. The reusable Rust model owns strict structured JSON, canonical XML, tool schemas, transport escaping, exact errors, and both projections. Every other public shape replaces the launcher process with the private package-owned `ch-legacy` Python entry.
-- Native hot-path helpers (`rust/python_extension.rs`, exposed as `chats._native`): Rust owns unified native session inventory, canonical provider-path containment, inventory mtimes, linear backward JSONL reads for last-timestamp probes, bounded forward resolution-facet scans, and raw ASCII search candidate file scans. Python keeps the public `Path` and `SessionPool` interfaces, external first-entry provider detection, JSON timestamp and resolution-facet semantics, datetime conversion, timestamp fallback, search query rules, and semantic search confirmation. PyO3 targets the Python 3.14 stable ABI. `setuptools-rust` installs both the native launcher and the extension; optional PyO3 features keep Python outside the launcher.
-- `JsonlSessionAdapter` (`parsing.py`): the provider-owned parser and native-to-canonical normalization boundary. Adapter choice uses the Rust path classifier first, then exact Codex and Pi first-entry signatures. Known tool envelopes, names, input keys, and result blocks normalize here before the shared model and renderers run.
+- `SessionPool`: the per-invocation inventory of all supported session files. Rust (`inventory.rs`) supplies ordered path, canonical provider, and mtime rows. Python `session_pool.py` keeps the public pool and exact-id lookup for parse, name, rm, and info. Rust `session_pool.rs` holds the same inventory for search.
+- Native search (`rust/search_run.rs` and the `search_*` modules): `ch search` runs in one Rust process without Python. `search/parse.rs` reproduces the argparse grammar, `search_query.rs` the boolean grammar and CPython `re` semantics, `search/plan.rs` the scan order and cheap path rejections, `search_engine.rs` the scan loop, and `search_confirm.rs` the per-file confirmation. `search_output.rs`, `search_views.rs`, `session_render.rs`, and `pager.rs` own the output.
+- `SearchHit` (`rust/search_confirm.rs`): the unit of successful search work. It carries the matched conversation's lazily loaded metadata plus the already-parsed messages and match facets needed for display.
+- `Query` / `SearchTerm` (`rust/search_query.rs`): the parsed search pattern, a single term or a boolean `AND`/`OR`/`NOT` tree over terms. Owns tokenizing, the uppercase operator grammar, and per-term regex/literal compilation under the selected case-sensitivity mode.
+- Native launcher and conversion (`rust/main.rs`, `rust/model.rs`, `rust/codecs.rs`): the package-owned `ch` Mach-O executable runs exact `ch parse` conversion and `ch search` inside one Rust process. The reusable Rust model owns strict structured JSON, canonical XML, tool schemas, transport escaping, exact errors, and both projections. Every other public shape (session parsing, `name`, `rm`, `info`) replaces the launcher process with the private package-owned `ch-legacy` Python entry.
+- Native hot-path helpers (`rust/python_extension.rs`, exposed as `chats._native`): Rust owns unified native session inventory, canonical provider-path containment, inventory mtimes, linear backward JSONL reads for last-timestamp probes, bounded forward resolution-facet scans, and the raw ASCII file gates used by title resolution. Python keeps the public `Path` and `SessionPool` interfaces, external first-entry provider detection, JSON timestamp and resolution-facet semantics, datetime conversion, and timestamp fallback. PyO3 targets the Python 3.14 stable ABI. `setuptools-rust` installs both the native launcher and the extension; optional PyO3 features keep Python outside the launcher.
+- `JsonlSessionAdapter` (`parsing.py`): the provider-owned parser and native-to-canonical normalization boundary. Adapter choice uses the Rust path classifier first, then exact Codex and Pi first-entry signatures. Known tool envelopes, names, input keys, and result blocks normalize here before the shared model and renderers run. Search uses Rust ports of these adapters: `rust/session.rs` for Claude and Pi, `rust/codex.rs` for Codex.
 - `ShortSpec` / `ShortPolicy` (`shortening.py`): the shared global and tool-local short-value parser plus its resolved fixed or progressive policy. [SHORT_SPEC.md](SHORT_SPEC.md) owns the behavior contract.
 - Bidirectional parse transport (`ch parse`, `rust/model.rs`, `rust/codecs.rs`): a provider-free native boundary that reconstructs reusable Rust `Message` objects from structured JSON or canonical XML-tagged Markdown, then renders the opposite representation without Python, session discovery, or provider parsing.
 
@@ -28,7 +28,7 @@ last_updated: 2026-10-28T15-55
 │  EXTERNAL WORLD                                                             │
 │                                                                             │
 │  ┌────────┐      ┌─────────────────────────────────┐      ┌──────────────┐  │
-│  │  USER  │─────►│  CLI (ch <subcommand> [args])  │◄─────│ stdin / pipe │  │
+│  │  USER  │─────►│  CLI (ch <subcommand> [args])   │◄─────│ stdin / pipe │  │
 │  └────────┘      └────────────────┬────────────────┘      └──────────────┘  │
 │                                   │                                         │
 ╞═══════════════════════════════════│═════════════════════════════════════════╡
@@ -36,48 +36,38 @@ last_updated: 2026-10-28T15-55
 │                                   ▼                                         │
 │  ┌──────────────────────────────────────────────────────────────────────┐   │
 │  │                  NATIVE LAUNCHER (rust/main.rs)                      │   │
-│  │  `parse` → Rust model/codecs   other shapes → exec `ch-legacy`       │   │
-│  └──────────────────────┬────────────────────────┬──────────────────────┘   │
-│                         │                        │                          │
-│  ┌──────────────────────▼────────────┐  ┌────────▼──────────────────────┐  │
-│  │ NATIVE CONVERSION                │  │ LEGACY CLI ROUTER (cli.py)    │  │
-│  │ rust/model.rs + rust/codecs.rs   │  │ argparse + command flags      │  │
-│  └───────────────────────────────────┘  └───────────────┬───────────────┘  │
-│                                                        │                  │
-│  ┌─────────────────────────────────────────────────────▼────────────────┐  │
-│  │                  COMMAND ORCHESTRATION (commands/)                    │  │
-│  │ cmd_parse  cmd_search  cmd_name  cmd_rm                              │  │
-│  └──────────────┬───────────────────────────────┬────────────────────────┘  │
-│                 │                               │                           │
-│  ┌──────────────▼─────────────┐   ┌─────────────▼────────────────────────┐  │
-│  │ INVENTORY / ROUTING        │   │ CONTENT SCAN / SEARCH CONFIRMATION   │  │
-│  │ session_pool.py            │   │ session_scan.py + commands/search.py │  │
-│  │  • SessionPool.discover()  │   │  • SessionScan.from_content()        │  │
-│  │  • by_provider             │   │  • literal candidate pass            │  │
-│  │  • by_stem / by_filename   │   │  • rendered-content confirmation     │  │
-│  │  • exact-id resolution     │   │  • SearchHit + lazy metadata         │  │
-│  └──────────────┬─────────────┘   └─────────────┬────────────────────────┘  │
-│                 │                               │                           │
-│  ┌──────────────▼────────────────────────────────▼────────────────────────┐  │
-│  │                 LEGACY SESSION PARSING (parsing.py)                   │  │
-│  │  validate_jsonl  decode_jsonl_entries  parse_jsonl_entries             │  │
-│  │  extract_*_from_entries                                              │  │
-│  │  JSONL session adapters: Claude / PI / Codex                           │  │
-│  └──────────────┬─────────────────────────────────────────────────────────┘  │
-│                 │                                                            │
-│  ┌──────────────▼─────────────────────────────────────────────────────────┐  │
-│  │       LEGACY MODEL + OUTPUT (model.py, formatting.py, tools.py,      │  │
-│  │                              xml_transport.py)                        │  │
-│  │  Provider messages / session output / search semantic rendering      │  │
-│  │  (uncompleted default session parse and search remain here)           │  │
-│  └────────────────────────────────────────────────────────────────────────┘  │
+│  │  `parse` → codecs   `search` → native search   other → `ch-legacy`   │   │
+│  └───────┬──────────────────────┬──────────────────────────┬────────────┘   │
+│          │                      │                          │                │
+│  ┌───────▼────────────┐ ┌───────▼────────────────────┐ ┌───▼─────────────┐  │
+│  │ NATIVE CONVERSION  │ │ NATIVE SEARCH              │ │ LEGACY CLI      │  │
+│  │ rust/model.rs      │ │ search/parse.rs, plan.rs   │ │ (cli.py)        │  │
+│  │ rust/codecs.rs     │ │ search_query.rs            │ │ argparse +      │  │
+│  └────────────────────┘ │ search_engine.rs           │ │ command flags   │  │
+│                         │ search_confirm.rs          │ └───┬─────────────┘  │
+│                         │  → session.rs / codex.rs   │     │                │
+│                         │  → agent_merge.rs          │ ┌───▼─────────────┐  │
+│                         │ search_output.rs, views,   │ │ COMMANDS        │  │
+│                         │ session_render.rs, pager   │ │ cmd_parse       │  │
+│                         └───────┬────────────────────┘ │ cmd_name cmd_rm │  │
+│                                 │                      │ cmd_info        │  │
+│                         ┌───────▼────────────────────┐ └───┬─────────────┘  │
+│                         │ INVENTORY (Rust)           │     │                │
+│                         │ inventory.rs, scanner.rs,  │ ┌───▼─────────────┐  │
+│                         │ session_pool.rs,           │ │ session_pool.py │  │
+│                         │ pool_filter.rs             │ │ + chats._native │  │
+│                         └────────────────────────────┘ │ parsing.py      │  │
+│                                                        │ (adapters)      │  │
+│                                                        │ model, format-  │  │
+│                                                        │ ting, tools     │  │
+│                                                        └─────────────────┘  │
 │                                                                             │
 ╞═════════════════════════════════════════════════════════════════════════════╡
 │  EXTERNAL STORES                                                            │
-│  ┌──────────────────────┐  ┌──────────────────┐  ┌───────────────────────┐  │
-│  │ ~/.claude/projects/  │  │ ~/.pi/agent/     │  │ ~/.codex/sessions/    │  │
-│  │   */*.jsonl          │  │   sessions/*.jsonl│ │   **/*.jsonl          │  │
-│  └──────────────────────┘  └──────────────────┘  └───────────────────────┘  │
+│  ┌──────────────────────┐  ┌───────────────────┐  ┌───────────────────────┐ │
+│  │ ~/.claude/projects/  │  │ ~/.pi/agent/      │  │ ~/.codex/sessions/    │ │
+│  │   */*.jsonl          │  │   sessions/*.jsonl│  │   **/*.jsonl          │ │
+│  └──────────────────────┘  └───────────────────┘  └───────────────────────┘ │
 │  ┌──────────────────────┐                                                   │
 │  │ ~/.claude/history.   │                                                   │
 │  │   jsonl              │                                                   │
@@ -200,66 +190,42 @@ This route stays in one Rust process. It does not load Python or PyO3, and it do
 TIME   ACTOR                    ACTION                                         TARGET
 │
 ├───►  User                     Runs `ch search <pattern> [flags]`        ──► native `ch`
-│      rust/main.rs             Replaces itself with `ch-legacy`          ──► cli.py:main()
+│      rust/main.rs             Matches `search` exactly                  ──► run_search()
 │
-├───►  main()                   Detects sys.argv[1] == "search"            ──► argparse (search parser)
-│      argparse                 Parses: pattern, -l, -ll, -d, -ma,        ──► args namespace
-│                               -ca, -f, --only-user/assistant, -T, -t,
-│                               -a, -A, -s/-i case mode, --short, --color, etc.
+├───►  search/parse.rs          parse_search_arguments(): argparse-exact  ──► Help / Error (exit 2) / Run
+│                               pattern, -l, -ll, -d, -ma, -ca, -f, -r,
+│                               --only-*, -T, -t, -a, -b, -A, -s/-i, --short
 │
-├───►  main()                   Builds ConversationFlags + PoolFilter      ──► flags, pool_filter
-│      main()                   cmd_search(pattern, flags, pool_filter, ...) ──► commands/
-│
-├───►  cmd_search               parse_search_query(pattern, case_sensitive) ─► SearchQuery tree
-│                               Bare uppercase AND/OR/NOT tokens → boolean tree
+├───►  search_run::run          parse_search_query(pattern, case_sensitive) ─► Query tree
+│                               Bare uppercase AND/OR/NOT → boolean tree
 │                               (exit 2 on malformed boolean queries);
-│                               otherwise one term: case-aware re.compile + re.escape
-│                               fallback + optional literal_candidate
+│                               otherwise one term: regex, re.escape
+│                               fallback, optional literal candidate
 │
-├───►  cmd_search               SessionPool.discover(include_sidechains=   ──► pool
-│                               flags.show_agents)
-│      cmd_search               pool_filter.candidate_files(pool)          ──► provider-narrowed files
+├───►  search_run::run          [exact `.` + --only-id + defaults]        ──► dot-only-id projection
 │
-├───►  cmd_search               iter_hits() — lazily, newest-first by stat   ──► yields SearchHit
-│      │                        mtime (reversed pool.stat_mtime_sorted):       as each is confirmed
-│      │                        ├── [if -ma/-ca active]:
-│      │                        │   └── pool_filter.passes_path_for_date(path) → skip pre-parse
-│      │                        ├── [if -d active]:
-│      │                        │   └── pool_filter.passes_path_for_index(path) → skip pre-parse
-│      │                        ├── _search_path_candidate_matches(path, ...)
-│      │                        │   └── Native safe skip for plain-literal misses
-│      │                        ├── content = path.read_text()
-│      │                        ├── _search_conversation_content(path, ..., pool_filter)
-│      │                        │   ├── SessionScan.from_content()
-│      │                        │   │   ├── validate_jsonl()
-│      │                        │   │   ├── decode_jsonl_entries()
-│      │                        │   │   ├── extract_*_from_entries()
-│      │                        │   │   └── parse_jsonl_entries() or raw parse
-│      │                        │   ├── pool_filter.passes_cwd(scan.cwd)
-│      │                        │   ├── _build_tool_id_map(messages)
-│      │                        │   ├── assign_progressive_shortening()
-│      │                        │   ├── regex.search() summaries/titles
-│      │                        │   └── regex.search(render_message_inner_xml(msg))
-│      │                        ├── _load_conversation_metadata(path)
-│      │                        └── Build + yield SearchHit
+├───►  search/plan.rs           SessionPool (inventory.rs rows),          ──► scan order: newest first
+│                               provider filter, scan_order()                 by stat mtime
 │
-├───►  cmd_search               [if --raw] collect all hits, then            ──► single buffered emit
-│                               _format_search_hits_to_raw (single-message
-│                               special case needs the full set)
-│                               OTHERWISE _stream_search_results(iter_hits):
-│      │                        spawn StreamingPager (less -r) when color +
-│      │                        paging, then per hit as it arrives:
-│      │                        ├── _emit(): render via console.capture(),
-│      │                        │   write+flush to less (else print direct)
-│      │                        ├── _display_hit():
-│      │                        │   ├── [--only-id]: print session ID only
-│      │                        │   ├── [--list+color]: stream one row
-│      │                        │   ├── [color+matches/full]: per-conversation Panel
-│      │                        │   │   (_render_conversation_panel)
-│      │                        │   └── else (plain): rule + display_search_result()
-│      │                        └── [pager quit early] stop scanning
+├───►  search_engine::stream_search, per candidate:
+│      │                        ├── screen: path date / -d filters (cheap)
+│      │                        ├── gate: batched JSON-string probe (one
+│      │                        │   eligible literal) or per-file
+│      │                        │   path_candidate_matches()
+│      │                        ├── confirm: search_confirm::scan_session()
+│      │                        │   ├── provider parse (session.rs / codex.rs)
+│      │                        │   ├── [--agents] agent_merge::merge()
+│      │                        │   ├── cwd filter, shortening
+│      │                        │   └── regex over summaries, current title,
+│      │                        │       and rendered message XML
+│      │                        ├── lazy metadata, date filters → SearchHit
+│      │                        └── sink.emit(hit) as soon as it is confirmed
 │
-└───►  cmd_search               sys.exit(0 if found_any else 1)
+├───►  sinks                    plain (search_output.rs), colored          ──► stdout or pager.rs
+│                               (search_views.rs + session_render.rs),         (`less -r`; closing it
+│                               raw: BufferingSink, one emit at the end        stops the scan)
+│
+└───►  search_run::run          exit 0 if any hit else 1
 ```
 
 ### Feature 3: Name (`ch name <id> <name>`)
@@ -353,7 +319,7 @@ TIME   ACTOR                    ACTION                                         T
 
 ```
 [ RAW INPUT ]                 [ INVENTORY / RESOLUTION ]          [ SCAN / PARSE ]            [ OUTPUT ]
-(ID / Path / stdin)           (SessionPool + helpers)             (SessionScan / Messages)    (Display)
+(ID / Path / stdin)           (SessionPool + helpers)             (Messages)                  (Display)
 
                               ┌────────────────────────┐
 Session UUID / filename ────► │ SessionPool           │
@@ -391,12 +357,9 @@ Summary prefix ─────────────► │ extract_summaries_
                                          │             ├── tool-id map
                                          │             └── format_to_* / Rich
                                          │
-                          search path ───┼────► candidate prefilter
-                                         │             │
-                                         │             ├── summaries / titles regex
-                                         │             ├── render_message_inner_xml()
-                                         │             ├── lazy metadata load
-                                         │             └── SearchHit display
+                          search path: native Rust (Feature 2); it reads
+                                         │   session files itself and never enters
+                                         │   this Python flow
                                          │
                           name path ─────┼────► append provider-native rename entry/entries
                                          │
@@ -528,7 +491,7 @@ Both native conversion branches bypass Python, inventory, resolution, provider a
                                                      └──────┬────────────┘
                                                             │ yes
                                                      ┌──────▼────────────┐
-                                                     │ SessionScan +     │
+                                                     │ scan_session +    │
                                                      │ regex search over │
                                                      │ summaries, titles,│
                                                      │ rendered messages │
@@ -597,12 +560,20 @@ rust/main.rs
 │       OR XML → validate → rust/model.rs → messages_to_json()
 │       → stdout body (one Rust process; no Python/PyO3)
 │
-└── [temporary legacy route]
+├── [native search]
+│   └── `search` → search/parse.rs → search_run::run()
+│       1. parse_search_query() → Query tree
+│       2. SessionPool + search/plan.rs → candidates, newest first by stat mtime
+│       3. search_engine::stream_search(): screen → byte gate → scan_session()
+│          → SearchHit → sink, streamed in scan order (no global re-sort)
+│       4. raw mode is the exception: collect all, then one buffered emit
+│
+└── [legacy route]
     └── every other shape → exec sibling package entry `ch-legacy`
         └── cli.py:main()
-            ├── "search" → argparse → cmd_search()
             ├── "name"   → argparse → cmd_name()
             ├── "rm"     → argparse → cmd_rm()
+            ├── "info"   → argparse → cmd_info()
             └── default   → argparse → cmd_parse()
 
 cli.py:main() after native legacy routing
@@ -619,26 +590,19 @@ cli.py:main() after native legacy routing
 │       4. Merge agents, build tool-id map, apply slices
 │       5. Format & emit (xml/json/raw, stdout/file, Rich/plain)
 │
-├── [search mode]
-│   ├── Build ConversationFlags + PoolFilter
-│   └── cmd_search(pattern, flags, pool_filter, output_mode)
-│
-│       1. Compile regex in the selected case mode, derive a matching literal candidate
-│       2. SessionPool.discover() → candidate files (newest-first by stat mtime)
-│       3. Per-file: candidate prefilter → SessionScan → regex confirm → yield SearchHit
-│       4. Stream each hit as it is confirmed (no global re-sort); page colored
-│          output through a StreamingPager (less -r) writing+flushing per hit
-│       5. raw mode is the exception: collect all, then one buffered emit
-│
 ├── [name mode]
 │   └── cmd_name(session_id, name, auto=?, dry_run=?)
 │       resolve → optional auto-name generation → optional dry-run print
 │       → adapter.build_name_entries() → append to file
 │
-└── [rm mode]
-    └── cmd_rm(session_id, dry_run)
-        resolve → collect artifacts (files, dirs, history)
-        → preview → confirm → execute removal
+├── [rm mode]
+│   └── cmd_rm(session_id, dry_run)
+│       resolve → collect artifacts (files, dirs, history)
+│       → preview → confirm → execute removal
+│
+└── [info mode]
+    └── cmd_info(session, format)
+        resolve → aggregate durations, usage by model, message counts → text or JSON
 ```
 
 ---
@@ -647,19 +611,24 @@ cli.py:main() after native legacy routing
 
 ```
 rust/main.rs
-├── rust/model.rs
-├── rust/codecs.rs
+├── rust/model.rs + rust/codecs.rs          (ch parse)
+├── rust/search/parse.rs → rust/search_run.rs (ch search)
+│   ├── search_query.rs
+│   ├── search/plan.rs → session_pool.rs, inventory.rs, scanner.rs, pool_filter.rs
+│   ├── search_engine.rs → pager.rs
+│   ├── search_confirm.rs → session.rs (Claude, Pi), codex.rs, agent_merge.rs, visibility.rs, shortening.rs
+│   └── search_output.rs, search_views.rs → session_render.rs, cells.rs, color.rs, terminal.rs
 └── package sibling `ch-legacy` → cli.py
 
 rust/lib.rs
-├── rust/model.rs + rust/codecs.rs
+├── all modules above
 └── [PyO3 feature only] rust/python_extension.rs → chats._native
 
 cli.py
 ├── commands/
 │   ├── parse.py      → model, parsing, formatting, console, ordering, utils
-│   ├── search.py     → model, parsing, formatting, session_scan, search_query, console
 │   ├── name.py       → model, parsing, formatting, console
+│   ├── info.py       → parsing, console, resolve
 │   ├── resolve.py    → model, parsing, session_pool, ordering, utils
 │   ├── rm.py         → model, parsing, console, utils
 │   └── common.py     → model
@@ -667,9 +636,7 @@ cli.py
 ├── parsing.py        → chats._native (Rust), model, utils
 ├── tools.py          → parts, registry, utils, xml_transport
 ├── xml_transport.py  → registry (legacy XML output encoding only)
-├── search_query.py
 ├── session_pool.py   → model, parsing
-├── session_scan.py   → model, parsing, ordering, pool_filter
 ├── tool_filter.py
 ├── pool_filter.py    → model, parsing
 ├── console.py
@@ -689,24 +656,24 @@ cli.py
 2. **Native Discovery Supplies `SessionPool` Rows**: Rust traverses the exact Claude, Codex, and Pi layouts once and returns byte-preserving paths, canonical native-provider labels or no match, and mtimes. Python projects public `Path` values and builds the unchanged `SessionPool` fields directly. A no-match row still enters first-entry provider detection, and `SessionPool.from_files()` remains the separate constructor for caller-supplied sequences. Rust preserves Python `Path` component ordering, stable mtime ties, symlink traversal rules, and the negative-infinity stat fallback.
 3. **Recent Negative Indices Use JSONL Mtime With Cheap Predicates**: `_resolve_recent_conversation_file()` excludes sidechains, applies the cwd probe before timestamp sorting, then orders survivors newest-first by `get_jsonl_last_timestamp()`. Date filters reuse that modified-time value for `mafter` and probe first timestamp only when `cafter` is active. Rust reads physical lines backward with bounded linear assembly, while a Python callback preserves the existing `json.loads` and timestamp-selection semantics. Python also keeps datetime conversion and filesystem-mtime fallback. This keeps recent-index resolution tied to transcript content while still avoiding full metadata construction for the pool.
 4. **Parse Resolves Input Once**: `_resolve_input_content()` returns `(content, source_path)` so parse mode does not perform a second full resolution pass after reading stdin/path input.
-5. **Search Semantics Are Visibility-Dependent**: `cmd_search` matches summaries, the current latest custom title, and the semantic inner XML of visible message content before transport-only escaping. If tools, thinking, agents, plans, or regular user/assistant roles are hidden by flags, they do not count as message matches. Summary and current-title facets intentionally stay outside role selection.
+5. **Search Semantics Are Visibility-Dependent**: search matches summaries, the current latest custom title, and the semantic inner XML of visible message content before transport-only escaping. If tools, thinking, agents, plans, or regular user/assistant roles are hidden by flags, they do not count as message matches. Summary and current-title facets intentionally stay outside role selection.
 6. **`--agents` Expands Search Content and Inventory**: search keeps Claude sidechains independently searchable and also matches each parent through proved delegated descendants. Orphan histories remain searchable. Provider adapters own direct-edge evidence; `rust/agent_merge.rs` owns recursive traversal and identity/path deduplication.
-7. **Candidate Pass Is an Optimization, Not New Semantics**: eligible plain-literal queries first go through `_search_path_candidate_matches()`, but every surviving file still gets the normal `SessionScan` rendered-content confirmation pass. The former decoded-content candidate gate is gone, so one semantic authority decides every result. Render-dependent and uncertain patterns bypass native rejection entirely.
-8. **Search Metadata Is Lazy**: `_load_conversation_metadata()` is paid only after a file has a content hit. Date filters still apply, but only to candidate hits rather than the entire search universe up front.
-9. **Search Output Mode Separates Match Semantics From Display Breadth**: `SessionScan` and regex confirmation always determine the matching conversation first. `SearchOutputMode.MATCHES` renders only `hit.matches` (the default), while `SearchOutputMode.FULL` renders `hit.messages`, including summary/current-title-only hits.
+7. **Candidate Pass Is an Optimization, Not New Semantics**: eligible plain-literal queries first go through the byte gate (`search_output.rs` `path_candidate_matches()`, or the batched JSON-string gate), but every surviving file still gets the normal `search_confirm::scan_session()` rendered-content confirmation pass. The former decoded-content candidate gate is gone, so one semantic authority decides every result. Render-dependent and uncertain patterns bypass native rejection entirely.
+8. **Search Metadata Is Lazy**: Session metadata is loaded only after a file has a content hit. Date filters still apply, but only to candidate hits rather than the entire search universe up front.
+9. **Search Output Mode Separates Match Semantics From Display Breadth**: `scan_session()` and regex confirmation always determine the matching conversation first. `SearchOutputMode.MATCHES` renders only `hit.matches` (the default), while `SearchOutputMode.FULL` renders `hit.messages`, including summary/current-title-only hits.
 10. **Search Raw Output Is Formatting-Only**: `search -r/--raw` does not change match semantics or breadth semantics. It reuses the same `SearchOutputMode` decision, then formats the chosen messages as plain markdown instead of Rich/XML.
 11. **Optional Metadata Stays Sparse**: provider-owned metadata extractors may populate optional fields like `forked_from`, but `print_metadata()` omits absent values instead of rendering null-like placeholders.
 12. **Metadata Message Counts After Slicing**: parse-mode metadata reports `len(messages)` after slice application, not the original conversation length.
 13. **Tool Names Precede the ID Map**: name filtering first uses an explicit parsed `name` and any `name_aliases`; only a nameless result resolves through `_build_tool_id_map()`. The map is built before parse-mode slicing so a surviving result can still inherit the name of a sliced-out call. Known provider-native and canonical names compare symmetrically. Claude `isMeta` payloads linked by `sourceToolUseID` therefore share the same direction and name filtering as ordinary outputs.
 14. **Recursive Agent Merge**: Python `_merge_agent_messages()` and Rust `agent_merge::merge` follow provider-owned direct creation edges, deduplicate canonical identities and paths, and place child blocks at their first visible timestamp. Adapter `own_entries` projections remove inherited copies only inside merged blocks. Directly opening a child still shows its whole file. Peer senders retain their attribution. Delivered reports remain separate from private child transcripts, so a missing child file does not erase a delivered answer. Search confirms the same merged timeline as parse.
 16. **Shared Session-Title Semantics**: metadata/resolution/search treat provider-native session-name records as one current-title abstraction: Claude `custom-title`, Codex `event_msg.payload.thread_name` when `payload.type == "thread_name_updated"`, and PI `session_info.name`. Only the latest title is acknowledged; historical titles are ignored.
-17. **Parse Pool-Filter Scope**: parse-mode `-p/--provider`, `-d/--dir`, `-ma/--mafter`, `-ca/--cafter` narrow only recent negative-index lookup. Exact identifiers, file paths, summary prefixes, and stdin stay unfiltered; the CLI warns when any of these flags would otherwise be ignored. The four flags share a single declarative `PoolFilter` consumed by both `cmd_parse` and `cmd_search`, installed via `add_pool_filter_args`.
+17. **Parse Pool-Filter Scope**: parse-mode `-p/--provider`, `-d/--dir`, `-ma/--mafter`, `-ca/--cafter` narrow only recent negative-index lookup. Exact identifiers, file paths, summary prefixes, and stdin stay unfiltered; the CLI warns when any of these flags would otherwise be ignored. The four flags share a single declarative `PoolFilter` consumed by `cmd_parse` and installed via `add_pool_filter_args`. Native search applies the same filters through `rust/pool_filter.rs`.
 18. **Asymmetrical Removal**: `cmd_rm` is Claude-heavy. Native Claude sessions lose sidecar artifacts, history lines, and directories; PI/Codex sessions currently resolve to deleting the single JSONL file.
 20. **Boolean Search Is Session-Scoped**: `parse_search_query` interprets only bare uppercase `AND`/`OR`/`NOT` word tokens as operators (`AND`/`OR` support parentheses; `AND` binds tighter). `NOT` is a separate flat form (`term NOT term [NOT term ...]`) that cannot be mixed with `AND`/`OR` and does not support parentheses. Each positive term is satisfied by a match anywhere in the session's facets (summaries, current title, rendered messages), so `AND` terms may match in different messages; displayed matches are the union over positive terms. `NOT` terms exclude sessions where the negated term matches in any facet. `-s/--case-sensitive` changes every term's matching mode without changing the uppercase-only operator grammar; `-i/--case-insensitive` is the explicit spelling of the default. Patterns without uppercase operator tokens — including lowercase or mixed-case operator words, regex parens, and unterminated quotes — keep verbatim single-regex semantics. Malformed boolean queries exit 2. The literal candidate prefilter evaluates the same tree over per-term raw-content plausibility, treating `NOT` conservatively (never rejects).
-21. **Search Displays As It Scans**: `cmd_search` streams each `SearchHit` the instant `iter_hits()` confirms it, in scan order (newest first by filesystem mtime), instead of buffering, re-sorting by in-band mtime, then paging. `_stream_search_results` renders each hit via `get_console().capture()` and feeds the ANSI to a `StreamingPager` (a long-lived `less -r`) that flushes per hit; quitting `less` early sets `pager.closed`, which stops the scan. Display order therefore remains filesystem mtime, not semantic mtime, because streaming search optimizes for sub-second first results; recent-index resolution is separate and now uses JSONL recency (note 3). Two consequences for the colored `-l` view, whose aggregates can't be known mid-stream: the `N sessions · newest first` line is a trailing summary, and per-row provider labels key off whether the candidate pool spans providers rather than the final hit set. `-r/--raw` opts out (collect-all, single buffered emit) because its single-visible-message rule needs the whole set.
+21. **Search Displays As It Scans**: `search_engine::stream_search()` hands each `SearchHit` to its sink the instant `scan_session()` confirms it, in scan order (newest first by filesystem mtime), instead of buffering, re-sorting by in-band mtime, then paging. The colored sink renders each hit and feeds the ANSI to `pager.rs` (a long-lived `less -r`) that flushes per hit. Quitting `less` early closes the sink, which stops the scan. Display order therefore remains filesystem mtime, not semantic mtime, because streaming search optimizes for sub-second first results; recent-index resolution is separate and now uses JSONL recency (note 3). Two consequences for the colored `-l` view, whose aggregates can't be known mid-stream: the `N sessions · newest first` line is a trailing summary, and per-row provider labels key off whether the candidate pool spans providers rather than the final hit set. `-r/--raw` opts out (collect-all, single buffered emit) because its single-visible-message rule needs the whole set.
 22. **Parse Resolution Avoids Work for Obvious Content and ID-Only Output**: `_resolve_input_content()` treats explicit JSONL and multiline input as content, not a possible identifier, so that input does not pay global session-pool discovery. A one-line piped id still resolves. `ParseOutputMode.ONLY_ID` uses `_resolve_input_path()` and stops after identity resolution instead of reading and parsing the session body.
-23. **Search Has a Native Conservative Byte Candidate Gate**: `_search_path_candidate_matches()` rejects only safe ASCII literal misses before `read_text`. Rust scans raw files with bounded 1 MiB reads, preserves cross-chunk needles and evidence groups, and lowercases only ASCII haystack bytes for insensitive terms. Case-sensitive scans continue across all valid non-ASCII scalars. Under default unshortened visibility, case-insensitive scans continue across valid non-ASCII scalars that cannot create an ASCII match under Python 3.14. The 20 casefold or regex risks defer to semantic confirmation. Both case modes also defer on invalid or incomplete UTF-8 and raw JSON Unicode escapes. Non-default generated content, shortening, JSON-unstable queries, non-ASCII literals, regex terms, and render-dependent terms bypass native rejection. Every survivor goes directly to `_search_conversation_content()` and its sole `SessionScan` rendered-message authority.
-24. **`search . -ll` Projection Is Deliberately Narrow**: `_can_project_dot_only_id()` is the eligibility boundary for the only projection fast path: exact dot query, `ONLY_ID`, default visibility, no role/extras, no dir/date filters, and non-raw output. `_project_default_dot_match()` is tri-state; branchable Claude transcripts, read errors, or uncertain cases fall back to `SessionScan`. The projection mirrors default-hidden protocol/tool/thinking/task-notification behavior and should not be broadened without equivalence tests against the full search path.
+23. **Search Has a Native Conservative Byte Candidate Gate**: `path_candidate_matches()` and the batched JSON-string gate in `search_output.rs` reject only safe ASCII literal misses before a file is read. Rust scans raw files with bounded 1 MiB reads, preserves cross-chunk needles and evidence groups, and lowercases only ASCII haystack bytes for insensitive terms. Case-sensitive scans continue across all valid non-ASCII scalars. Under default unshortened visibility, case-insensitive scans continue across valid non-ASCII scalars that cannot create an ASCII match under Python 3.14. The 20 casefold or regex risks defer to semantic confirmation. Both case modes also defer on invalid or incomplete UTF-8 and raw JSON Unicode escapes. Generated content (non-default visibility, or default-visible generated text such as the Codex no-readable-summary compaction block), shortening, JSON-unstable queries, non-ASCII literals, regex terms, and render-dependent terms bypass native rejection. Every survivor goes directly to `scan_session()`, the sole rendered-message authority.
+24. **`search . -ll` Projection Is Deliberately Narrow**: `search_run.rs` `can_project_dot_only_id()` is the eligibility boundary for the only projection fast path: exact dot query, `ONLY_ID`, default visibility, no role/extras, no dir/date filters, and non-raw output. `project_default_dot_match()` is tri-state; branchable Claude transcripts, read errors, or uncertain cases fall back to `scan_session()`. The projection mirrors default-hidden protocol/tool/thinking/task-notification behavior and should not be broadened without equivalence tests against the full search path.
 25. **`ch parse` Is a Native Provider-Free, Post-Visibility Boundary**: the package-owned Rust launcher routes exact `ch parse` to `rust/codecs.rs`. Default output follows strict JSON validation → reusable Rust model → canonical XML. `-f json` follows canonical XML validation → the same Rust model → structured JSON. Neither direction starts or loads Python, calls PyO3, performs session lookup, parses a provider session, discovers agents, filters visibility, or shortens content. XML-to-JSON preserves represented semantics but canonicalizes intentional losses: dates have minute precision, tool IDs remain shortened, attributes are strings, only schema-visible tool input fields exist, and tool outputs are rendered strings. Canonical XML escapes wrapper attributes on messages with `custom_type` metadata and applies reversible HTML transport encoding at delimiter collisions. Both compositions are byte-stable after projection.
 26. **Pi Inline-Skill Expansions Split Inside the Pi Adapter**: `_parse_pi_message_entry` returns a list of messages. When a user entry's text starts with expanded `<skill ...>` blocks, `_split_pi_inline_skills` peels the leading run — one block at a time, with a per-block depth counter, stopping at the first non-skill text — and each block becomes a synthetic assistant-role message carrying a Claude-shaped `Skill` tool pair (built only when tools are visible), followed by the typed remainder as the regular user message. The tail after the leading run is never scanned, so pasted transcripts with literal (even unbalanced) `<skill` tags stay verbatim user text; an unclosed leading tag keeps the whole message untouched. The shared `Skill` tool schema renders `skill`/`location`/`args` as attributes for every provider, including Claude's native Skill calls.
 27. **Pi Custom Messages Normalize Inside the Pi Adapter**: generic `type == "custom"` records use the shared `custom` wrapper only under `--all`; a `pi-user-agents` `custom_message` with `details.mainContextState == "squashed"` becomes a plain user message by default, with its `content` as the body, regardless of `display` or `details.ok`. Other `custom_message`, `subagent-notification`, and `display:false` custom records stay hidden. Special `type == "custom"` records that cannot normalize fall back to generic data under `--all`. `pi-simple-team` `custom_message` records become sender-named agents under `--agents`, except a message from `main` addressed `to` the session's teammate, which is a default user message. `pi_lineage` derives `parent_session`, `forked_from`, and `forked_at`. Only merged child blocks use `pi_inherited_prefix_end` to omit copied context. New dispatch records, leader briefings, and creation receipts supply direct child edges. A command-lifetime parent-header index avoids repeated directory scans without retaining transcript bodies. Team tool calls and results (`team_*`, `send_main_message`, `get_context_window_usage`, and team calls in a codemode result's `nestedCalls`) gate on `--agents`, not `--tools`: they carry `tools_always_visible` so tool filters never narrow them, and an assistant entry's team calls split into their own message because that flag is per message. Search and every formatter reuse the same visible messages without provider-specific rendering branches.

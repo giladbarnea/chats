@@ -590,7 +590,6 @@ In `ch` output, messages on an abandoned **rewind** branch are hidden by default
 - `extract_summaries_from_jsonl()` - Extract all summary fields from file
 - `extract_resolution_facets_from_jsonl()` - Get the latest title and ordered summaries through the native forward file scan
 - `SessionPool.discover()` - Build the unified pool from Rust-supplied path, provider, and mtime inventory rows
-- `SessionScan.from_content()` - Decode one session once into search facets and visible messages
 - `get_input_content()` - Resolve input from CLI arg, stdin, or conversation/session ID
 - `validate_jsonl()` - Validate the first non-empty JSONL line
 - `parse_jsonl()` / `parse_jsonl_entries()` - Parse JSONL conversation files
@@ -601,9 +600,8 @@ In `ch` output, messages on an abandoned **rewind** branch are hidden by default
 - `find_all_supported_session_files()` - Project the native Claude, PI, and Codex inventory as public `Path` values
 - `sort_by_modified()` / `sort_by_modified_descending()` - Shared modified-time ordering helpers for recency-aware flows
 - `extract_cwd_from_jsonl()` / `extract_cwd_from_entries()` - Extract working directory from JSONL
-- `cmd_search()` - Search with rich display
+- `search_run::run()` (Rust) - Native `ch search`; see [ARCHITECTURE.md](ARCHITECTURE.md)
 - `cmd_rm()` - Remove session and all associated files
-- `display_search_result()` - Plain (non-color) XML output for a search hit; colored search renders via `build_messages_group()`
 
 **Error Handling:**
 - Gracefully handles malformed JSON
