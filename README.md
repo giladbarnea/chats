@@ -1,5 +1,5 @@
 ---
-last_updated: 2026-10-30T23-50
+last_updated: 2026-11-01T13-55
 ---
 
 # Chats
@@ -570,6 +570,7 @@ In `ch` output, messages on an abandoned **rewind** branch are hidden by default
 - A child's leader messages render as user instructions. Other `agent_message` deliveries require `--agents` and keep their sender, even when the sender's transcript is missing. Readable payloads remain readable; encrypted deliveries retain their routing header. Instructions inside merged child blocks use `<subagent-task>`.
 - Opening a fork directly keeps its copied history. Only merged child blocks omit copied parent records, using `subagent_history_start_ordinal`. Lineage metadata distinguishes the spawner, copied-context source, and observed snapshot timestamp. The timestamp is not an exact parent-message locator.
 - User-run CLI forks are not delegation. A fork header alone cannot establish the initiator. For supported Herdr launches, `ch` joins a successful `agent_started` receipt to an exact terminal session identity and verifies the child's fork source. Unmatched launches remain unresolved, not assumed user-created. Codex `/side` leaves no saved rollout.
+- A Codex `compacted` record renders as a visible `<compaction>` block at the cut, like Claude and Pi compactions. Current Codex writes an empty `message` and keeps the summary encrypted or absent, so the block then reads "Context compacted. Codex stored no readable summary."
 - Compressed `.jsonl.zst` rollouts and `~/.codex/archived_sessions/` remain unsupported.
 
 ## Technical Reference

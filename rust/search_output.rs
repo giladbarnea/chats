@@ -866,6 +866,7 @@ pub fn can_use_json_string_gate(term: &SearchTerm, flags: &ConversationFlags) ->
             .chars()
             .any(|character| matches!(character, '"' | '\\') || (character as u32) < 0x20)
         && !RENDER_DEPENDENT_TOKENS.iter().any(|token| term.pattern.contains(token))
+        && !term_can_match_generated_marker(term, flags)
         && flags.message_selection == crate::visibility::MessageSelection::All
         && !flags.show_thinking
         && !tools_requested(flags)
@@ -1165,7 +1166,8 @@ fn term_can_change_under_json_decoding(term: &SearchTerm) -> bool {
 /// The candidate is tested for being **contained in** a marker, not the reverse:
 /// searching `too` must defer when `--tools` is on, because `tool-output` is
 /// synthesized. `AdditionalContext` is a rendered tool name absent from the raw
-/// JSONL, so it needs the same escape hatch.
+/// JSONL, so it needs the same escape hatch. So does the default-visible text of a
+/// Codex compaction that stored no readable summary.
 fn term_can_match_generated_marker(term: &SearchTerm, flags: &ConversationFlags) -> bool {
     let Some(candidate) = term.literal_candidate.as_deref() else {
         return false;
@@ -1183,6 +1185,9 @@ fn term_can_match_generated_marker(term: &SearchTerm, flags: &ConversationFlags)
     }
     if flags.show_plans {
         markers.push("ExitPlanMode");
+    }
+    if flags.show_user_messages() {
+        markers.push(crate::codex::NO_READABLE_SUMMARY);
     }
     markers.iter().any(|marker| {
         if term.case_sensitive {

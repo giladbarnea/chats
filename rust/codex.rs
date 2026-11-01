@@ -97,6 +97,9 @@ impl Thread {
     }
 }
 
+/// What a compaction block says when Codex stored no readable summary.
+pub const NO_READABLE_SUMMARY: &str = "Context compacted. Codex stored no readable summary.";
+
 /// Decode Codex JSONL entries into the shared message model.
 pub fn parse_codex(entries: &[Map<String, Value>], flags: &ConversationFlags) -> Vec<Message> {
     Decoder::new(flags).run(entries)
@@ -127,6 +130,10 @@ impl<'a> Decoder<'a> {
     fn run(mut self, entries: &[Map<String, Value>]) -> Vec<Message> {
         self.thread = Thread::from_header(entries.first());
         for entry in entries {
+            if string_of(entry, "type") == Some("compacted") {
+                self.compacted(entry);
+                continue;
+            }
             if string_of(entry, "type") != Some("response_item") {
                 continue;
             }
@@ -234,6 +241,27 @@ impl<'a> Decoder<'a> {
     }
 
     /// Close the open assistant message, then append a standalone one.
+    /// A `compacted` record as the shared compaction block. Mirrors Python's
+    /// `_codex_compaction_message`.
+    fn compacted(&mut self, entry: &Map<String, Value>) {
+        if !self.flags.show_user_messages() {
+            return;
+        }
+        let summary = entry
+            .get("payload")
+            .and_then(|payload| payload.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let mut message = Message::new(MessageType::Compaction, "user".to_string(), Number::from(0));
+        message.text = if session::python_strip(summary).is_empty() {
+            NO_READABLE_SUMMARY.to_string()
+        } else {
+            summary.to_string()
+        };
+        message.timestamp = string_of(entry, "timestamp").map(str::to_string);
+        self.push_message(message);
+    }
+
     fn push_message(&mut self, mut message: Message) {
         self.flush_assistant();
         message.original_index = Number::from(self.index);

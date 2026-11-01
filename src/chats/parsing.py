@@ -1609,6 +1609,29 @@ def _redact_codex_ciphertext(tool_input: dict[str, object]) -> dict[str, object]
     }
 
 
+_CODEX_NO_READABLE_SUMMARY = "Context compacted. Codex stored no readable summary."
+
+
+def _codex_compaction_message(entry: dict) -> Message:
+    """Return a Codex `compacted` record as the shared compaction block.
+
+    Current Codex writes an empty `message` and keeps the summary encrypted or absent,
+    so the block then says that no readable summary exists.
+
+    >>> _codex_compaction_message({"payload": {"message": "Earlier work"}}).text
+    'Earlier work'
+    >>> _codex_compaction_message({"payload": {"message": ""}}).text
+    'Context compacted. Codex stored no readable summary.'
+    """
+    summary = entry["payload"].get("message") or ""
+    return Message(
+        role="user",
+        text=summary if summary.strip() else _CODEX_NO_READABLE_SUMMARY,
+        timestamp=entry.get("timestamp"),
+        wrapper_type=ContentBlockType.COMPACTION,
+    )
+
+
 def _parse_codex_jsonl_entries(
     entries: list[dict], flags: ConversationFlags
 ) -> list[Message]:
@@ -1649,6 +1672,11 @@ def _parse_codex_jsonl_entries(
 
     for entry in entries:
         entry_type = entry.get("type")
+
+        if entry_type == "compacted":
+            if flags.show_user_messages:
+                append_message(_codex_compaction_message(entry))
+            continue
 
         if entry_type != "response_item":
             continue

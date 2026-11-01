@@ -1,10 +1,17 @@
 ---
-last_updated: 2026-10-30T23-50
+last_updated: 2026-11-01T13-55
 ---
 
 # Changelog
 
 All notable changes to the `conversations` skill.
+
+---
+## [2026-11-01] Mark Codex compactions
+
+### Added
+
+- A Codex `compacted` record renders as a `<compaction>` block at the cut, in parse, JSON, colored output and search, like Claude and Pi compactions. Current Codex stores no readable summary, so the block then reads "Context compacted. Codex stored no readable summary." Search finds that text even though the file does not contain it.
 
 ---
 ## [2026-10-30] Drop message model ids
